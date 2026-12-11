@@ -27,24 +27,25 @@ def open_batch(lines, capacity=DEFAULT_CAPACITY, tally=None):
         "capacity": int(capacity),
         "records": records,
         "index": table,
-        "slot": Slot(DEFAULT_CAPACITY),
+        "slot": Slot(capacity),
         "tally": Tally(),
         "stats": {
             "seen": len(lines),
-            "accepted": len(lines),
-            "rejected": 0,
-            "reject_reasons": refused,
-            "requests": 0,
-            "hits": 0,
+            "accepted": len(records),
+            "rejected": sum(refused.values()),
+            "reject_reasons": dict(refused),
         },
     }
 
 
 def ask(state, spec):
     """Answer one question; ``{"ok": bool, "reason": str, "hits": [...]}``."""
+    ok, reason = query_mod.accept(spec)
+    if not ok:
+        return {"ok": False, "reason": reason, "hits": []}
     hits = query_mod.answer(state["index"], state["slot"], spec, state["tally"])
-    state["stats"]["requests"] += 1
-    state["stats"]["hits"] += len(hits)
+    state["stats"]["requests"] = state["stats"].get("requests", 0) + 1
+    state["stats"]["hits"] = state["stats"].get("hits", 0) + len(hits)
     return {"ok": True, "reason": "", "hits": hits}
 
 

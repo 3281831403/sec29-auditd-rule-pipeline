@@ -11,20 +11,28 @@ the floor or once the take is filled.
 
 from __future__ import annotations
 
-import re
-
 from . import Tally, SYSCALLS
 
 SCORE_MAX = 50
 TAKE_MAX = 40
+KEYS = ("syscall", "min_score", "take")
 
 
 def accept(spec):
     """Return ``(ok, reason)`` for one question."""
     if not isinstance(spec, dict):
         return False, "bad_shape"
-    if "syscall" not in spec or "min_score" not in spec or "take" not in spec:
+    if set(spec) != set(KEYS):
         return False, "bad_fields"
+    syscall = spec["syscall"]
+    floor = spec["min_score"]
+    take = spec["take"]
+    if not isinstance(syscall, str) or syscall not in SYSCALLS:
+        return False, "bad_syscall"
+    if type(floor) is not int or not 0 <= floor <= SCORE_MAX:
+        return False, "bad_min_score"
+    if type(take) is not int or not 1 <= take <= TAKE_MAX:
+        return False, "bad_take"
     return True, ""
 
 
@@ -43,25 +51,27 @@ def _view(record):
 def answer(index, slot, spec, tally=None):
     """Assemble the answer for an already checked question."""
     tally = Tally() if tally is None else tally
+    ok, reason = accept(spec)
+    if not ok:
+        raise ValueError(reason)
     bucket = spec["syscall"]
-    key = (spec["syscall"], spec["min_score"], spec["take"])
+    floor = spec["min_score"]
+    take = spec["take"]
+    key = (bucket, floor, take)
     ready = slot.fetch(key)
     if ready is not None:
         return ready
     tally.add(1)
     hits = []
     by_id = index["by_id"]
-    for rid in index["table"].get(bucket, ()):
+    for rid in index["dead"].get(bucket, ()):
         tally.add(1)
         record = by_id[rid]
-        if record["broken"] == 2:
-            continue
-        if record["score"] < spec["min_score"]:
+        if record["score"] < floor:
             break
-
         hits.append(_view(record))
         tally.add(1)
-        if len(hits) >= spec["take"]:
+        if len(hits) >= take:
             break
     slot.keep(key, hits)
     return hits

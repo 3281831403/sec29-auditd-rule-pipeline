@@ -22,14 +22,20 @@ def _busiest(records):
 def digest(state):
     """Collect the counters for a batch."""
     stats = state["stats"]
+    counters = state["slot"].counters()
+    index = state["index"]
     return {
-        "accepted": int(stats.get("seen", 0)),
-        "rejected": 0,
-        "records": int(stats.get("seen", 0)),
+        "accepted": int(stats["accepted"]),
+        "rejected": int(stats["rejected"]),
+        "reject_reasons": dict(stats["reject_reasons"]),
+        "records": len(index["records"]),
+        "syscalls": len(index["buckets"]),
         "requests": int(stats.get("requests", 0)),
         "hits": int(stats.get("hits", 0)),
-        "top_tags": [],
-        "version": "0",
+        "slot_hits": int(counters["hits"]),
+        "slot_misses": int(counters["misses"]),
+        "top_tags": _busiest(index["records"]),
+        "version": "1",
     }
 
 

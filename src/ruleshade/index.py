@@ -21,12 +21,13 @@ from . import Tally
 
 _MAGIC = "AR1"
 
+
 def _covers(a_op, a_val, b_op, b_val):
     """Tell whether one comparison covers everything another one matches."""
     if a_op == "eq":
         return b_op == "eq" and a_val == b_val
     if a_op == "prefix":
-        return b_op == "prefix" and b_val == a_val
+        return b_op in ("prefix", "eq") and b_val.startswith(a_val)
     if a_op in ("ge", "le"):
         if b_op != a_op or not a_val.isdigit() or not b_val.isdigit():
             return False
@@ -34,6 +35,34 @@ def _covers(a_op, a_val, b_op, b_val):
             return int(b_val) >= int(a_val)
         return int(b_val) <= int(a_val)
     return False
+
+
+def _rank(records_by_id, ids):
+    return sorted(ids, key=lambda rid: (-records_by_id[rid]["score"],
+                                        records_by_id[rid]["order"], rid))
+
+
+def _rebuild(records):
+    """Assemble every view a batch needs from its records alone."""
+    by_id = {record["id"]: record for record in records}
+    table = {}
+    for record in records:
+        table.setdefault(record["syscall"], []).append(record["id"])
+    for key, ids in table.items():
+        table[key] = _rank(by_id, ids)
+    dead = {}
+    for record in records:
+        if record["broken"] == 1:
+            dead.setdefault(record["syscall"], []).append(record["id"])
+    for key, ids in dead.items():
+        dead[key] = _rank(by_id, ids)
+    return {
+        "records": list(records),
+        "by_id": by_id,
+        "table": table,
+        "dead": dead,
+        "buckets": sorted(table),
+    }
 
 
 def _resolve(records, tally):
@@ -62,30 +91,19 @@ def assemble(records, tally=None):
     """Mark the dead rules, then file every rule under its call."""
     tally = Tally() if tally is None else tally
     _resolve(records, tally)
-    table = {}
     for record in records:
         tally.add(1)
-        key = record["syscall"]
-        table.setdefault(key, []).append(record["id"])
-    for ids in table.values():
-        ids.sort(key=lambda rid: (-records[rid]["score"],
-                                  records[rid]["order"], rid))
-    return {
-        "records": list(records),
-        "by_id": {record["id"]: record for record in records},
-        "table": table,
-        "buckets": sorted(table),
-    }
+    return _rebuild(records)
 
 
 def dump(index):
     """Write the table out as bytes."""
     payload = {
         "m": _MAGIC,
-        "t_at": round(__import__("time").time(), 7),
         "r": [[record["id"], record["rule"], record["syscall"], record["field"],
          record["opcode"], record["value"], record["action"], record["order"],
-         record["tag"], record["score"], 0] for record in index["records"]],
+         record["tag"], record["score"], record["broken"]]
+         for record in index["records"]],
         "t": {key: list(ids) for key, ids in index["table"].items()},
     }
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
@@ -109,10 +127,8 @@ def load(data):
             "score": row[9],
             "broken": row[10],
         } for row in payload["r"]]
+    index = _rebuild(records)
     table = {key: list(ids) for key, ids in payload["t"].items()}
-    return {
-        "records": records,
-        "by_id": {record["id"]: record for record in records},
-        "table": table,
-        "buckets": sorted(table),
-    }
+    if table != index["table"]:
+        raise ValueError("table does not match records")
+    return index
